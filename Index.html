@@ -1,0 +1,446 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>NFL Parlay Builder</title>
+<style>
+:root{font-family:system-ui,sans-serif;color:#f3f5f4;background:#101614;--panel:#19211e;--border:#36443e;--muted:#b5c3bc;--lime:#c9f77c}
+*{box-sizing:border-box}body{margin:0}main{width:min(1120px,calc(100% - 32px));margin:0 auto;padding:48px 0 72px}
+header{margin-bottom:28px;border-bottom:1px solid var(--border);padding-bottom:24px}h1{font-size:clamp(2rem,6vw,3.8rem);letter-spacing:-.065em;margin:0 0 8px;line-height:1.05}h2{margin:0 0 12px;font-size:1.12rem}p{line-height:1.55;margin:8px 0;color:var(--muted)}
+.panel,.card{padding:20px;background:var(--panel);border:1px solid var(--border);border-radius:14px}.panel{margin-bottom:14px}
+.controls{display:flex;flex-wrap:wrap;align-items:end;gap:12px}.controls>label:not(.check){min-width:min(230px,100%)}label{display:grid;gap:6px;font-size:.9rem;font-weight:650}
+input,select,textarea,button{font:inherit;color:inherit}input:not([type=checkbox]),select,textarea{width:100%;border:1px solid var(--border);border-radius:8px;padding:9px 10px;background:#111916}textarea{resize:vertical;margin-top:8px;font-size:.85rem;min-height:105px}
+button{cursor:pointer;background:#28352e;border:1px solid var(--border);border-radius:8px;padding:10px 13px;font-weight:650}button:disabled{opacity:.55;cursor:wait}button.primary{background:var(--lime);color:#192216;border-color:var(--lime)}:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
+a{color:var(--lime)}summary{cursor:pointer;font-weight:650}.hint,small{color:var(--muted);font-size:.86rem}.check{display:flex;align-items:center;gap:6px;padding:7px 0}input[type=checkbox]{accent-color:var(--lime)}.games{margin:10px 0;max-height:220px;overflow:auto}.games:empty{display:none}.market-review{margin-top:14px}.market-review .games{max-height:290px}.market-review input[type=search]{margin-top:8px}
+.choices{display:flex;gap:12px 24px;flex-wrap:wrap;align-items:center}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}.card{display:flex;flex-direction:column}.card:first-child{border-top:3px solid var(--lime)}.card:nth-child(2){border-top:3px solid #f4ce82}.card:nth-child(3){border-top:3px solid #f7a485}
+.metric{font-size:2.6rem;letter-spacing:-.055em;line-height:1.1;font-variant-numeric:tabular-nums}.legs{padding:0;list-style:none;margin:14px 0}.legs li{border-top:1px solid var(--border);padding:10px 0;display:grid;grid-template-columns:1fr auto;gap:3px 8px}.legs li small{grid-column:1/-1}.analysis{background:#131c17;border-radius:9px;padding:12px 13px;margin:0 0 14px}.analysis p{margin:4px 0;font-size:.87rem}.analysis strong{font-size:.88rem}.price{margin-top:auto}.price p{min-height:1.55em}.error{color:#ffb1a9}
+@media(max-width:780px){main{padding-top:28px}.cards{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>NFL Parlay Builder</h1><p>Get an NFL parlay suggestion for each risk tier, with estimated odds and the leg most likely to miss.</p></header>
+<section class="panel" aria-labelledby="board-title">
+<h2 id="board-title">Odds board</h2>
+<div class="controls">
+<button id="sample" type="button">Load sample</button>
+<label>Live odds API key<input id="key" type="password" autocomplete="off" placeholder="Optional"></label>
+<button id="scan" class="primary" type="button">Scan next slate</button>
+<button id="schedule" type="button">Choose games</button>
+<button id="fetch" type="button" hidden>Load selected odds</button>
+</div>
+<div id="games" class="games"></div>
+<p class="hint">Live lines use <a href="https://the-odds-api.com/" target="_blank" rel="noopener">The Odds API</a>. Scanning loads up to five games on the next date with an upcoming matchup and uses your provider quota. Your key stays in this tab and is sent to the provider when you request data. Paste lines to match your Underdog board.</p>
+<details>
+<summary>Add lines manually</summary>
+<label for="manual">One line per pick, separated by |</label>
+<p class="hint">Game | Pick | Group | Decimal odds | Opposite odds | Recent hits (optional)<br>Example: PIT @ JAX | DK Metcalf over 40.5 receiving yards | DK Metcalf | 1.87 | 1.87 | 5/10<br>Use TEAM for moneyline and spreads, TOTAL for game totals, and the same player name for every prop on that player.</p>
+<textarea id="manual" spellcheck="false" placeholder="PIT @ JAX | Jaguars moneyline | TEAM | 1.37 | 3.12"></textarea>
+<button id="import" type="button">Use pasted lines</button>
+</details>
+<details class="market-review" id="market-review" hidden>
+<summary id="review-title">Review available picks</summary>
+<label for="filter-picks" class="hint">Filter picks</label>
+<input id="filter-picks" type="search" placeholder="Search player, matchup or market">
+<div id="review-list" class="games"></div>
+</details>
+<p id="status" role="status"></p>
+</section>
+<section class="panel" aria-labelledby="settings-title">
+<h2 id="settings-title">Build settings</h2>
+<div class="choices">
+<label class="check"><input id="requireProps" type="checkbox" checked>Include a player prop</label>
+<label class="check"><input id="sameGame" type="checkbox" checked>Allow same-game picks</label>
+<label class="check"><input id="teamPick" type="checkbox">Include a spread or moneyline</label>
+<button id="build" class="primary" type="button">Generate suggestions</button>
+</div>
+</section>
+<p id="recommendation" role="status"></p>
+<section aria-label="Ranked slips" class="cards" id="results"></section>
+<details class="panel" style="margin-top:18px">
+<summary>How the estimates work</summary>
+<p>Each tier maximizes the estimated hit chance for its leg count. Two-sided decimal odds are converted to probabilities, then normalized to remove the margin. Live probabilities use the median across books offering the same two sides at the same line. Live whole-number lines are skipped because a push can change the payout. Manual input assumes the lines settle as win or loss. Enter recent hit history at the same line for context. Rankings use the odds-derived estimates. The builder uses at most one pick per player, one side and one total per matchup.</p>
+<p>Hit chances multiply the leg estimates as an independence baseline. Same-game outcomes can move together, so the real joint chance may differ. These tiers describe relative risk. An offered total payout multiplier lets you see the hit rate it requires to break even, assuming a cash stake and all legs settle normally.</p>
+</details>
+</main>
+<script>
+'use strict';
+
+const marketLabels = {
+  h2h: 'moneyline', spreads: 'spread', totals: 'game points',
+  player_pass_yds: 'passing yards', player_rush_yds: 'rushing yards',
+  player_reception_yds: 'receiving yards', player_receptions: 'receptions',
+  player_pass_tds: 'passing TDs', player_anytime_td: 'anytime TD'
+};
+
+function fairProbability(price, opposite) {
+  return (1 / price) / (1 / price + 1 / opposite);
+}
+
+function manualLines(value) {
+  const picks = [];
+  const seen = new Set();
+  value.split(/\r?\n/).forEach((row, index) => {
+    if (!row.trim()) return;
+    const [game, label, group, priceText, oppositeText, recent, ...extra] = row.split('|').map(part => part.trim());
+    const price = Number(priceText);
+    const opposite = Number(oppositeText);
+    if (extra.length || !game || !label || !group || !Number.isFinite(price) || !Number.isFinite(opposite) || price <= 1 || opposite <= 1) {
+      throw new Error('Check line ' + (index + 1) + '. Enter five fields and two decimal prices greater than 1.');
+    }
+    if (recent) {
+      const record = recent.match(/^(\d{1,3})\/(\d{1,3})$/);
+      if (!record || Number(record[2]) < 1 || Number(record[1]) > Number(record[2])) {
+        throw new Error('Recent hits on line ' + (index + 1) + ' must use hits/games, such as 5/10.');
+      }
+    }
+    const normalized = group.toLowerCase();
+    const type = normalized === 'team' ? 'team' : normalized === 'total' ? 'total' : 'player';
+    const gameId = game.toLowerCase();
+    const id = JSON.stringify([gameId, label.toLowerCase()]);
+    if (seen.has(id)) throw new Error('Duplicate pick on line ' + (index + 1) + '.');
+    seen.add(id);
+    picks.push({id, gameId, game, label, type, group: type + ':' + normalized, recent, probability: fairProbability(price, opposite)});
+  });
+  if (!picks.length) throw new Error('Paste at least one pick.');
+  return picks;
+}
+
+function liveLines(event) {
+  const candidates = new Map();
+  const game = event.away_team + ' @ ' + event.home_team;
+  for (const book of event.bookmakers ?? []) {
+    for (const market of book.markets ?? []) {
+      if (!Object.hasOwn(marketLabels, market.key)) continue;
+      const groups = new Map();
+      const teamMarket = ['h2h', 'spreads'].includes(market.key);
+      const total = market.key === 'totals';
+      for (const outcome of market.outcomes ?? []) {
+        const point = outcome.point ?? null;
+        const price = Number(outcome.price);
+        if (!Number.isFinite(price) || price <= 1) continue;
+        if (market.key !== 'h2h' && market.key !== 'player_anytime_td' &&
+            (point === null || !Number.isFinite(point) || point % 1 === 0)) continue;
+        if (teamMarket && ![event.home_team, event.away_team].includes(outcome.name)) continue;
+        if (!teamMarket && !total && !outcome.description) continue;
+        const player = teamMarket || total ? '' : outcome.description.trim();
+        if (!teamMarket && !total && !player) continue;
+        const family = JSON.stringify([player.toLowerCase(), market.key === 'spreads' ? Math.abs(point) : point]);
+        const entries = groups.get(family) ?? [];
+        entries.push({...outcome, price, point, player});
+        groups.set(family, entries);
+      }
+      for (const pair of groups.values()) {
+        if (pair.length !== 2 || pair[0].name === pair[1].name) continue;
+        if (market.key === 'spreads' && pair[0].point !== -pair[1].point) continue;
+        const anytime = market.key === 'player_anytime_td';
+        if (!teamMarket && !pair.every(pick => (anytime ? ['Yes', 'No'] : ['Over', 'Under']).includes(pick.name))) continue;
+        for (const pick of pair) {
+          if (anytime && pick.name !== 'Yes') continue;
+          const other = pair.find(side => side !== pick);
+          const type = teamMarket ? 'team' : total ? 'total' : 'player';
+          const group = type === 'player' ? 'player:' + pick.player.toLowerCase() : type;
+          const id = JSON.stringify([event.id, market.key, pick.player.toLowerCase(), pick.name, pick.point]);
+          let label;
+          if (market.key === 'h2h') label = pick.name + ' moneyline';
+          else if (market.key === 'spreads') label = pick.name + ' ' + (pick.point > 0 ? '+' : '') + pick.point;
+          else if (anytime) label = pick.player + ' anytime TD';
+          else label = (pick.player ? pick.player + ' ' : '') + pick.name.toLowerCase() + ' ' + pick.point + ' ' + marketLabels[market.key];
+          if (!candidates.has(id)) candidates.set(id, {id, gameId:event.id, game, type, group, label, samples:[]});
+          candidates.get(id).samples.push(fairProbability(pick.price, other.price));
+        }
+      }
+    }
+  }
+  return [...candidates.values()].map(({samples, ...pick}) => {
+    samples.sort((a,b) => a-b);
+    const middle = Math.floor(samples.length / 2);
+    const probability = samples.length % 2 ? samples[middle] : (samples[middle - 1] + samples[middle]) / 2;
+    return {...pick, probability, books:samples.length, low:samples[0], high:samples[samples.length - 1]};
+  });
+}
+
+function strongestSlip(picks, size, options) {
+  if (!options.sameGame && new Set(picks.map(pick => pick.gameId)).size < size) return null;
+  const ranked = [...picks].sort((a,b) => b.probability - a.probability || a.id.localeCompare(b.id));
+  const suffixHas = (type) => {
+    const matches = Array(ranked.length + 1).fill(false);
+    for (let index = ranked.length - 1; index >= 0; index--) {
+      matches[index] = matches[index + 1] || ranked[index].type === type;
+    }
+    return matches;
+  };
+  const playerLeft = suffixHas('player');
+  const teamLeft = suffixHas('team');
+  let best = null;
+  const chosen = [];
+  function visit(start, probability, hasPlayer, hasTeam) {
+    const needed = size - chosen.length;
+    if (!needed) {
+      if ((!options.requireProps || hasPlayer) && (!options.teamPick || hasTeam) && (!best || probability > best.probability)) {
+        best = {legs:[...chosen], probability};
+      }
+      return;
+    }
+    if (options.requireProps && !hasPlayer && !playerLeft[start]) return;
+    if (options.teamPick && !hasTeam && !teamLeft[start]) return;
+    if (needed === 1 && options.requireProps && options.teamPick && !hasPlayer && !hasTeam) return;
+    for (let i = start; i <= ranked.length - needed; i++) {
+      let ceiling = probability;
+      for (let j = 0; j < needed; j++) ceiling *= ranked[i + j].probability;
+      if (best && ceiling <= best.probability) break;
+      const next = ranked[i];
+      const conflict = chosen.some(leg => leg.gameId === next.gameId && (
+        !options.sameGame || leg.group === next.group || (leg.type === 'team' && next.type === 'team') ||
+        (leg.type === 'total' && next.type === 'total')
+      ));
+      if (conflict) continue;
+      chosen.push(next);
+      visit(i + 1, probability * next.probability, hasPlayer || next.type === 'player', hasTeam || next.type === 'team');
+      chosen.pop();
+    }
+  }
+  visit(0, 1, false, false);
+  return best;
+}
+
+const demo = [
+  'PIT @ JAX | Jaguars moneyline | TEAM | 1.37 | 3.12',
+  'PIT @ JAX | Jaguars -5.5 | TEAM | 1.89 | 1.92',
+  'PIT @ JAX | DK Metcalf over 40.5 receiving yards | DK Metcalf | 1.87 | 1.87 | 5/12',
+  'PIT @ JAX | Jakobi Meyers over 56.5 receiving yards | Jakobi Meyers | 1.87 | 1.87 | 6/12',
+  'PIT @ JAX | Trevor Lawrence under 221.5 passing yards | Trevor Lawrence | 1.87 | 1.87 | 4/12',
+  'PIT @ JAX | Jaylen Warren under 54.5 rushing yards | Jaylen Warren | 1.87 | 1.87 | 6/12',
+  'PIT @ JAX | Under 37.5 game points | TOTAL | 1.96 | 1.85'
+].join('\n');
+
+const byId = id => document.getElementById(id);
+let board = [];
+const excluded = new Set();
+let busy = false;
+const percent = value => (value * 100).toFixed(1) + '%';
+
+function append(parent, tag, content, className) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  if (className) node.className = className;
+  parent.append(node);
+  return node;
+}
+
+function status(message, error = false) {
+  byId('status').textContent = message;
+  byId('status').className = error ? 'error' : 'hint';
+}
+
+function summarizeSlip(slip, tier) {
+  const anchor = slip.legs[0];
+  const weakest = slip.legs.at(-1);
+  const sameGame = new Set(slip.legs.map(leg => leg.gameId)).size < slip.legs.length;
+  const evidence = weakest.recent ? ' Recent record at this line: ' + weakest.recent + '.' : weakest.books ?
+    ' Based on ' + weakest.books + (weakest.books === 1 ? ' book.' : ' books.') : '';
+  const disagreement = weakest.books > 1 && weakest.high - weakest.low >= 0.05 ?
+    ' Books ranged from ' + percent(weakest.low) + ' to ' + percent(weakest.high) + ' on that leg.' : '';
+  const purpose = {
+    Safer:'Best starting point if hit rate comes first.',
+    Moderate:'Consider this if the fourth leg earns enough extra payout.',
+    'High risk':'Consider this only if you are comfortable with the lower hit rate.'
+  };
+  return {
+    sameGame,
+    purpose:purpose[tier],
+    anchor:'Strongest leg: ' + anchor.label + ' (' + percent(anchor.probability) + ').',
+    risk:'Weakest leg: ' + weakest.label + ' (' + percent(weakest.probability) + ').' + evidence + disagreement
+  };
+}
+
+function render() {
+  const options = Object.fromEntries(['requireProps','sameGame','teamPick'].map(id => [id, byId(id).checked]));
+  const eligible = board.filter(pick => !excluded.has(pick.id));
+  const root = byId('results');
+  root.replaceChildren();
+  const available = [];
+  for (const [size, tier] of [[3,'Safer'], [4,'Moderate'], [5,'High risk']]) {
+    const card = append(root, 'article', undefined, 'card');
+    append(card, 'h2', tier + ' · ' + size + ' legs');
+    const slip = strongestSlip(eligible, size, options);
+    if (!slip) {
+      append(card, 'p', 'Add compatible lines or change the build settings.');
+      continue;
+    }
+    const summary = summarizeSlip(slip, tier);
+    available.push({tier, probability:slip.probability});
+    append(card, 'div', percent(slip.probability), 'metric');
+    append(card, 'small', summary.sameGame ? 'Baseline estimate · same-game dependence' : 'Baseline estimated hit chance');
+    const list = append(card, 'ul', undefined, 'legs');
+    for (const leg of slip.legs) {
+      const row = append(list, 'li');
+      append(row, 'strong', leg.label);
+      append(row, 'span', percent(leg.probability));
+      append(row, 'small', leg.game + (leg.books ? ' · ' + leg.books + (leg.books === 1 ? ' book' : ' books') : '') + (leg.recent ? ' · Recent hits ' + leg.recent : ''));
+    }
+    const analysis = append(card, 'div', undefined, 'analysis');
+    append(analysis, 'strong', summary.purpose);
+    append(analysis, 'p', summary.anchor);
+    append(analysis, 'p', summary.risk);
+    if (summary.sameGame) append(analysis, 'p', 'Shared matchup: one game script can affect multiple legs.');
+    const pricing = append(card, 'div', undefined, 'price');
+    append(pricing, 'p', 'Model break-even ' + (1 / slip.probability).toFixed(2) + '× total payout');
+    const label = append(pricing, 'label', 'Offered total payout multiplier');
+    const input = append(label, 'input');
+    input.type = 'number';
+    input.min = '1.01';
+    input.step = '0.01';
+    input.placeholder = 'e.g. 6.41';
+    const output = append(pricing, 'p', '', 'hint');
+    output.setAttribute('aria-live', 'polite');
+    input.addEventListener('input', () => {
+      const offered = Number(input.value);
+      if (offered <= 1 || !Number.isFinite(offered)) {
+        output.textContent = '';
+        return;
+      }
+      const required = 1 / offered;
+      const difference = (slip.probability - required) * 100;
+      const comparison = Math.abs(difference) < 0.05 ? 'Matches the model estimate.' :
+        Math.abs(difference).toFixed(1) + ' percentage points ' + (difference > 0 ? 'below' : 'above') + ' the model estimate.';
+      output.textContent = 'Requires ' + percent(required) + ' to break even. ' + comparison;
+    });
+  }
+  byId('recommendation').textContent = available.length ?
+    'Best estimated hit rate: ' + available[0].tier + ' at ' + percent(available[0].probability) + '. Compare the offered payout before choosing.' :
+    'No compatible slips for these settings.';
+}
+
+function review() {
+  const query = byId('filter-picks').value.trim().toLowerCase();
+  const list = byId('review-list');
+  list.replaceChildren();
+  byId('review-title').textContent = 'Review picks · ' + (board.length - excluded.size) + ' included';
+  for (const pick of board) {
+    if (query && !(pick.label + ' ' + pick.game).toLowerCase().includes(query)) continue;
+    const label = append(list, 'label', undefined, 'check');
+    const field = append(label, 'input');
+    field.type = 'checkbox';
+    field.checked = !excluded.has(pick.id);
+    append(label, 'span', pick.label + ' · ' + pick.game + ' · ' + percent(pick.probability));
+    field.addEventListener('change', () => {
+      if (field.checked) excluded.delete(pick.id);
+      else excluded.add(pick.id);
+      byId('review-title').textContent = 'Review picks · ' + (board.length - excluded.size) + ' included';
+      render();
+    });
+  }
+  if (!list.childElementCount) append(list, 'p', 'No matching picks.');
+}
+
+function setBoard(picks, source) {
+  board = picks;
+  excluded.clear();
+  byId('filter-picks').value = '';
+  byId('market-review').hidden = false;
+  review();
+  const count = new Set(board.map(pick => pick.gameId)).size;
+  status(source + ' · ' + board.length + ' picks · ' + count + (count === 1 ? ' game' : ' games'));
+  render();
+}
+
+function loadSample() {
+  byId('manual').value = demo;
+  setBoard(manualLines(demo), 'Historical Steelers–Jaguars sample · Dec 14, 2026');
+}
+
+async function api(path, key, params = {}) {
+  const query = new URLSearchParams({...params, apiKey:key});
+  const response = await fetch('https://api.the-odds-api.com/v4/sports/americanfootball_nfl/' + path + '?' + query,
+    {cache:'no-store', signal:AbortSignal.timeout(20000), referrerPolicy:'no-referrer'});
+  if (!response.ok) throw new Error('Odds provider returned HTTP ' + response.status + '. Check your key, plan and remaining quota.');
+  return response.json();
+}
+
+async function withKey(work) {
+  if (busy) return;
+  const key = byId('key').value.trim();
+  if (!key) return status('Enter your Odds API key to use live lines.', true);
+  if (location.protocol === 'file:') return status('Live odds need HTTP. From this file’s folder, run python -m http.server 8000 and open http://localhost:8000/NFL-Parlay-Builder.html. Sample and pasted lines work here.', true);
+  busy = true;
+  for (const id of ['scan','schedule','fetch','sample','import']) byId(id).disabled = true;
+  try {
+    await work(key);
+  } catch (error) {
+    const message = error instanceof TypeError ? 'Could not reach the odds provider from this browser.' :
+      error.name === 'TimeoutError' ? 'The odds provider timed out.' : error.message;
+    status(message, true);
+  } finally {
+    busy = false;
+    for (const id of ['scan','schedule','fetch','sample','import']) byId(id).disabled = false;
+  }
+}
+
+byId('filter-picks').addEventListener('input', review);
+byId('sample').addEventListener('click', loadSample);
+byId('build').addEventListener('click', render);
+byId('import').addEventListener('click', () => {
+  try {setBoard(manualLines(byId('manual').value), 'Pasted lines');}
+  catch (error) {status(error.message, true);}
+});
+function upcomingGames(key) {
+  const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
+  return api('events', key, {commenceTimeFrom:now});
+}
+
+function nextSlate(events) {
+  const sorted = [...events].sort((a,b) => Date.parse(a.commence_time) - Date.parse(b.commence_time));
+  if (!sorted.length) return [];
+  const date = new Date(sorted[0].commence_time).toDateString();
+  return sorted.filter(event => new Date(event.commence_time).toDateString() === date);
+}
+
+async function loadLiveBoard(key, gameIds, source) {
+  status('Loading odds for ' + gameIds.length + (gameIds.length === 1 ? ' matchup…' : ' matchups…'));
+  const results = await Promise.allSettled(gameIds.map(id => api('events/' + encodeURIComponent(id) + '/odds', key, {
+    regions:'us', oddsFormat:'decimal', markets:Object.keys(marketLabels).join(',')
+  })));
+  const picks = results.flatMap(result => result.status === 'fulfilled' ? liveLines(result.value) : []);
+  const failed = results.filter(result => result.status === 'rejected');
+  if (!picks.length) throw failed[0]?.reason ?? new Error('No supported two-sided markets are currently available.');
+  const unavailable = gameIds.length - new Set(picks.map(pick => pick.gameId)).size;
+  const time = new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  setBoard(picks, source + ' at ' + time + (unavailable ? ' · ' + unavailable + ' matchup(s) unavailable' : ''));
+}
+
+byId('scan').addEventListener('click', () => withKey(async key => {
+  status('Finding the next NFL slate…');
+  const slate = nextSlate(await upcomingGames(key));
+  if (!slate.length) return status('No upcoming NFL games were returned.');
+  const selected = slate.slice(0,5);
+  const date = new Date(selected[0].commence_time).toLocaleDateString();
+  const label = 'Live slate ' + date + (slate.length > selected.length ? ' · first 5 of ' + slate.length + ' games' : '');
+  await loadLiveBoard(key, selected.map(event => event.id), label);
+}));
+byId('schedule').addEventListener('click', () => withKey(async key => {
+  status('Finding upcoming NFL games…');
+  const events = await upcomingGames(key);
+  const games = byId('games');
+  games.replaceChildren();
+  for (const event of events) {
+    const label = append(games, 'label', undefined, 'check');
+    const input = append(label, 'input');
+    input.type = 'checkbox';
+    input.value = event.id;
+    append(label, 'span', event.away_team + ' @ ' + event.home_team + ' · ' + new Date(event.commence_time).toLocaleString());
+  }
+  byId('fetch').hidden = !events.length;
+  status(events.length ? 'Select up to five matchups to load their markets.' : 'No upcoming NFL games were returned.');
+}));
+byId('fetch').addEventListener('click', () => withKey(async key => {
+  const selected = [...byId('games').querySelectorAll('input:checked')];
+  if (!selected.length || selected.length > 5) throw new Error('Select one to five matchups.');
+  await loadLiveBoard(key, selected.map(input => input.value), 'Live market snapshot');
+}));
+loadSample();
+</script>
+</body>
+</html>
